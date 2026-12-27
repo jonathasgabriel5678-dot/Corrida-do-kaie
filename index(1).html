@@ -1,0 +1,1209 @@
+<!doctype html>
+<html lang="pt-BR">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<style>body{margin:0}[hidden]{display:none!important}</style>
+<title>Corrida do Kai</title>
+<meta name="claude:search" content="Jogo 3D de corrida sem fim com o herói Kai: desviar de trens, pegar moedas, resgatar códigos. Tem capa e painel do dono.">
+<meta name="claude:viewport-fit-sides" content="cover">
+<style>
+/* layout: palco 3d em cima, controles embaixo; visual único de tela de seleção de herói */
+:root{--bg:#1b1740;--panel:#272259;--line:#453d8c;--fg:#f3f0ff;--mute:#aaa2dc;--hot:#ffc53d;color-scheme:dark}
+html,body{height:100%}
+:root.nocoin{--bg:#220b16;--panel:#3a1022;--line:#7d2442;--mute:#e3a9bb;--hot:#ff4d6d}
+:root.nocoin #menu{background:linear-gradient(transparent 30%,#220b16ee 72%)}
+:root.nocoin #menu.full{background:#220b16f2}
+body{background:var(--bg);color:var(--fg);font-family:system-ui,sans-serif;display:flex;flex-direction:column;overflow:hidden}
+#stage{flex:1;min-height:200px;position:relative;touch-action:none;cursor:grab}
+canvas{display:block}
+h1{position:absolute;left:max(16px,env(safe-area-inset-left,0px));bottom:10px;margin:0;font-size:20px;font-style:italic;font-weight:900;text-shadow:3px 3px 0 #000;pointer-events:none}
+h1 small{display:block;font-size:12px;font-style:normal;font-weight:600;color:var(--hot);text-shadow:none}
+#panel{background:var(--panel);border-top:3px solid #000;padding-block:10px 14px;padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px));display:grid;gap:8px;max-height:48%;overflow-y:auto}
+.row{display:flex;flex-wrap:wrap;gap:6px}
+button,select{font:700 13px system-ui,sans-serif;color:var(--fg);background:var(--bg);border:2px solid var(--line);border-radius:8px;padding:8px 12px;cursor:pointer}
+button[aria-pressed="true"]{background:var(--hot);border-color:#000;color:#1b1740}
+:focus-visible{outline:2px solid var(--hot);outline-offset:2px}
+#pause{position:absolute;left:max(16px,env(safe-area-inset-left,0px));top:12px;width:48px;height:48px;font-size:20px;padding:0;border-color:#000;z-index:2}
+#menu{position:fixed;inset:0;z-index:5;display:flex;flex-direction:column;justify-content:flex-end;align-items:center;gap:10px;overflow-y:auto;background:linear-gradient(transparent 30%,#1b1740ee 72%);padding-block:calc(16px + env(safe-area-inset-top,0px)) calc(20px + env(safe-area-inset-bottom,0px));padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px))}
+#menu.full{justify-content:flex-start;background:#1b1740f2}
+#menu.peek{background:linear-gradient(transparent 62%,#000c 82%)}
+#menu h2{margin:0;font-size:clamp(28px,8vw,46px);font-style:italic;font-weight:900;line-height:.95;text-align:center;color:var(--hot);text-shadow:4px 4px 0 #000;transform:rotate(-4deg)}
+#menu h3{margin:0;font-size:24px;font-style:italic}
+#menu p{margin:0;color:var(--mute);text-align:center;max-width:40ch}
+#menu .box{width:min(340px,100%);display:grid;gap:8px}
+#menu button,#menu input,#menu select{font-size:16px;padding:12px}
+#menu input,#menu select{font-family:system-ui,sans-serif;color:var(--fg);background:var(--bg);border:2px solid var(--line);border-radius:8px;min-width:0}
+#menu button.play{background:var(--hot);color:#1b1740;border-color:#000;font-size:28px;font-style:italic;box-shadow:0 5px 0 #000}
+#menu button:disabled{opacity:.5;cursor:default}
+#timer{position:absolute;left:0;right:0;top:8px;text-align:center;font-size:44px;font-weight:900;line-height:1.1;text-shadow:3px 3px 0 #000;font-variant-numeric:tabular-nums;pointer-events:none}
+#timer.stop{color:var(--hot)}
+#hud{position:absolute;left:0;right:0;top:60px;font-weight:900;text-align:center;text-shadow:2px 2px 0 #000;font-variant-numeric:tabular-nums;pointer-events:none}
+label{display:grid;grid-template-columns:76px 1fr 44px;gap:8px;align-items:center;color:var(--mute);font-size:12px;font-variant-numeric:tabular-nums}
+input[type=range]{width:100%;accent-color:var(--hot);min-width:0}
+</style>
+<div id="stage"><h1>KAI<small></small></h1><button id="pause" aria-label="Pausar" hidden>❚❚</button><div id="timer"></div><div id="hud"></div></div>
+<div id="menu"></div>
+<div id="panel">
+  <div class="row" id="anims"></div>
+  <div class="row"><button id="toMenu">☰ Menu</button></div>
+  <div class="row" id="pad" hidden><button data-m="l" aria-label="Pista da esquerda">← Esquerda</button><button data-m="u">↑ Pular</button><button data-m="d">↓ Rolar</button><button data-m="r" aria-label="Pista da direita">Direita →</button></div>
+  <div class="row" id="jointRow"><select id="joint" aria-label="Articulação"></select><button id="reset">Zerar pose</button></div>
+  <label class="jc">Dobrar <input type="range" id="x" min="-160" max="160"><output></output></label>
+  <label class="jc">Torcer <input type="range" id="y" min="-90" max="90"><output></output></label>
+  <label class="jc">Abrir <input type="range" id="z" min="-160" max="160"><output></output></label>
+</div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script>
+const stage = document.getElementById('stage');
+if (!window.THREE) { stage.insertAdjacentHTML('beforeend','<p style="padding:90px 16px">A biblioteca 3D não carregou. Recarregue a página.</p>'); throw new Error('three'); }
+
+const renderer = new THREE.WebGLRenderer({antialias:true, alpha:true});
+renderer.setPixelRatio(Math.min(devicePixelRatio,2));
+renderer.shadowMap.enabled = true;
+stage.appendChild(renderer.domElement);
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(36,1,.1,50);
+
+scene.add(new THREE.HemisphereLight(0xcfd8ff,0x3a2a55,.65));
+const sun = new THREE.DirectionalLight(0xfff0d0,.75);
+sun.position.set(3,6,4); sun.castShadow = true; scene.add(sun);
+const rim = new THREE.DirectionalLight(0x5ad8ff,.45); rim.position.set(-4,3,-4); scene.add(rim);
+
+const ramp = new THREE.DataTexture(new Uint8Array([90,90,90, 170,170,170, 255,255,255]),3,1,THREE.RGBFormat);
+ramp.minFilter = ramp.magFilter = THREE.NearestFilter; ramp.needsUpdate = true;
+const toon = c => new THREE.MeshToonMaterial({color:c, gradientMap:ramp});
+const M = {skin:toon(0xffc49a), hair:toon(0xff5a3c), tunic:toon(0x1fb5a8), dark:toon(0x33306b),
+  boot:toon(0x8a4b2a), gold:toon(0xffc53d), white:toon(0xffffff), black:toon(0x15102a),
+  steel:toon(0xd5e4ff), scarf:toon(0xe8335d)};
+const ink = new THREE.MeshBasicMaterial({color:0x0c0820, side:THREE.BackSide});
+
+function part(parent, geo, mat, x=0,y=0,z=0, line=.022){
+  const m = new THREE.Mesh(geo,mat);
+  m.position.set(x,y,z); m.castShadow = true;
+  if (line){
+    geo.computeBoundingBox();
+    const s = geo.boundingBox.getSize(new THREE.Vector3());
+    const o = new THREE.Mesh(geo,ink);
+    o.scale.set(1+2*line/s.x, 1+2*line/s.y, 1+2*line/s.z);
+    m.add(o);
+  }
+  parent.add(m); return m;
+}
+const box = (w,h,d)=>new THREE.BoxGeometry(w,h,d);
+const ball = r=>new THREE.SphereGeometry(r,24,18);
+const tube = (a,b,h)=>new THREE.CylinderGeometry(a,b,h,18);
+
+const joints = {}, names = {}, handles = [];
+function joint(key,label,parent,x,y,z,knob){
+  const g = new THREE.Group(); g.position.set(x,y,z); parent.add(g);
+  joints[key] = g; names[key] = label;
+  if (knob){
+    const k = part(g, ball(knob), M.gold.clone());
+    k.userData.key = key; handles.push(k);
+  }
+  return g;
+}
+
+const SIZE = .55;
+const root = new THREE.Group(); root.scale.set(SIZE,SIZE,SIZE); scene.add(root);
+const hips = joint('hips','Quadril',root,0,1.15,0,0);
+const pelvis = part(hips, tube(.25,.22,.22), M.dark, 0,0,0);
+pelvis.userData.key='hips'; handles.push(pelvis);
+pelvis.material = M.dark.clone();
+const spine = joint('spine','Tronco',hips,0,.12,0,.17);
+part(spine, tube(.33,.24,.55), M.tunic, 0,.37,0);
+part(spine, tube(.265,.265,.09), M.boot, 0,.13,0);
+part(spine, box(.13,.11,.05), M.gold, 0,.13,.26);
+part(spine, new THREE.TorusGeometry(.19,.08,10,24), M.scarf, 0,.65,0).rotation.x = Math.PI/2;
+const tail = part(spine, box(.18,.5,.04), M.scarf, .1,.45,-.34); tail.rotation.x = .35;
+
+const neck = joint('neck','Pescoço',spine,0,.68,0,.1);
+part(neck, ball(.43), M.skin, 0,.43,0);
+const cap = part(neck, new THREE.SphereGeometry(.47,24,16,0,Math.PI*2,0,Math.PI*.46), M.hair, 0,.47,-.02);
+cap.rotation.x = -.28;
+part(neck, ball(.34), M.hair, 0,.45,-.18);
+[[-.26,.81,.22,.5,-.3],[0,.89,.2,.7,0],[.26,.81,.2,.5,.35],[-.2,.9,-.12,-.4,-.5],[.2,.9,-.14,-.5,.5]].forEach(([x,y,z,rx,rz])=>{
+  const c = part(neck, new THREE.ConeGeometry(.14,.34,10), M.hair, x,y,z); c.rotation.set(rx,0,-rz);
+});
+const eyes = [-1,1].map(s=>{
+  const e = new THREE.Group(); e.position.set(s*.15,.42,.4); neck.add(e);
+  part(e, ball(.085), M.white, 0,0,0,.015).scale.z = .45;
+  part(e, ball(.052), M.black, 0,-.005,.035,0).scale.z = .4;
+  part(e, ball(.018), M.white, .02,.025,.058,0);
+  part(neck, box(.15,.035,.04), M.black, s*.16,.55,.405,0).rotation.z = s*.18;
+  part(neck, ball(.085), M.skin, s*.43,.4,0);
+  return e;
+});
+part(neck, new THREE.TorusGeometry(.06,.014,8,16,Math.PI), M.black, 0,.27,.405,0).rotation.z = Math.PI;
+
+const feet = []; let sword;
+// pecas trocadas pela skin de jogador (time e numero inventados)
+const usualHair = neck.children.filter(m=>m.material===M.hair);
+const scarfParts = spine.children.filter(m=>m.material===M.scarf);
+const mohawk = new THREE.Group(); mohawk.visible = false; neck.add(mohawk);
+for (let a=45; a<=150; a+=13){
+  const q = a*Math.PI/180;
+  part(mohawk, new THREE.ConeGeometry(.09,.3,8), M.hair, 0,.43+.51*Math.sin(q),.51*Math.cos(q), .015).rotation.x = Math.PI/2-q;
+}
+const jersey = document.createElement('canvas'); jersey.width = jersey.height = 128;
+const ink2 = jersey.getContext('2d');
+ink2.font = '900 100px system-ui, sans-serif'; ink2.textAlign = 'center'; ink2.textBaseline = 'middle';
+ink2.fillStyle = '#111'; ink2.fillText('11',64,68);
+const number = new THREE.Mesh(new THREE.PlaneGeometry(.34,.34), new THREE.MeshBasicMaterial({map:new THREE.CanvasTexture(jersey), transparent:true}));
+number.position.set(0,.4,-.34); number.rotation.y = Math.PI; number.visible = false; spine.add(number);
+for (const [s,L,word] of [[1,'L','esq.'],[-1,'R','dir.']]){
+  const sh = joint('sh'+L,'Ombro '+word,spine,s*.39,.54,0,.13);
+  part(sh, ball(.17), M.tunic, s*.02,.01,0);
+  part(sh, tube(.1,.085,.34), M.tunic, 0,-.21,0);
+  const el = joint('el'+L,'Cotovelo '+word,sh,0,-.42,0,.092);
+  part(el, tube(.085,.1,.3), M.skin, 0,-.18,0);
+  part(el, tube(.115,.1,.14), M.boot, 0,-.27,0);
+  const wr = joint('wr'+L,'Punho '+word,el,0,-.39,0,.075);
+  part(wr, ball(.12), M.boot, 0,-.1,0);
+  part(wr, ball(.05), M.boot, -s*.08,-.07,.06);
+  if (L==='R'){
+    const sw = sword = new THREE.Group(); sw.position.set(0,-.11,0); sw.rotation.x = Math.PI/2; wr.add(sw);
+    part(sw, tube(.035,.035,.26), M.dark, 0,0,0);
+    part(sw, ball(.055), M.gold, 0,-.16,0);
+    part(sw, box(.34,.06,.09), M.gold, 0,.15,0);
+    part(sw, box(.13,.8,.035), M.steel, 0,.58,0);
+    const tip = part(sw, new THREE.ConeGeometry(.092,.17,4), M.steel, 0,1.06,0);
+    tip.scale.z = .27; tip.rotation.y = 0;
+  }
+  const hp = joint('hp'+L,'Coxa '+word,hips,s*.16,-.08,0,.125);
+  part(hp, tube(.13,.1,.4), M.dark, 0,-.24,0);
+  const kn = joint('kn'+L,'Joelho '+word,hp,0,-.48,0,.105);
+  part(kn, tube(.095,.09,.25), M.dark, 0,-.15,0);
+  part(kn, tube(.125,.14,.24), M.boot, 0,-.33,0);
+  part(kn, tube(.14,.14,.06), M.gold, 0,-.23,0);
+  const an = joint('an'+L,'Tornozelo '+word,kn,0,-.45,0,.08);
+  part(an, box(.25,.15,.4), M.boot, 0,-.08,.08);
+  part(an, box(.27,.05,.42), M.black, 0,-.165,.08);
+  for (const z of [-.13,.29]) for (const x of [-.13,.13]){
+    const p = new THREE.Object3D(); p.position.set(x,-.19,z); an.add(p); feet.push(p);
+  }
+}
+
+// plaquinha DONO com cor rgb, so para o dono da pagina
+const plate = document.createElement('canvas'); plate.width = 256; plate.height = 96;
+const pen = plate.getContext('2d');
+pen.font = '900 66px system-ui, sans-serif'; pen.textAlign = 'center'; pen.textBaseline = 'middle';
+pen.lineWidth = 12; pen.lineJoin = 'round'; pen.strokeStyle = '#000'; pen.fillStyle = '#fff';
+pen.strokeText('👑DONO',128,50); pen.fillText('👑DONO',128,50);
+const tagMat = new THREE.SpriteMaterial({map:new THREE.CanvasTexture(plate), depthTest:false, fog:false});
+const tag = new THREE.Sprite(tagMat); tag.scale.set(1.2,.45,1); tag.visible = false; scene.add(tag);
+let pageOwner = null;
+const floor = new THREE.Mesh(new THREE.CylinderGeometry(1.45,1.6,.18,48), toon(0x453d8c));
+floor.position.y = -.09; floor.receiveShadow = true; scene.add(floor);
+const ring = new THREE.Mesh(new THREE.TorusGeometry(1.45,.035,8,64), new THREE.MeshBasicMaterial({color:0xffc53d}));
+ring.rotation.x = Math.PI/2; scene.add(ring);
+
+const track = new THREE.Group(); track.visible = false; scene.add(track);
+const slab = (w,h,d,c,x,y,z)=>{ const m = new THREE.Mesh(box(w,h,d),toon(c)); m.position.set(x,y,z); m.receiveShadow = true; track.add(m); return m; };
+slab(5.6,.1,60,0x453d8c, 0,-.12,20);
+const LANE = 1.6, ties = [], rails = [];
+for (const l of [-1,0,1]){
+  for (let i=0;i<60;i++) ties.push(slab(1.2,.04,.2,0x8a4b2a, l*LANE,-.055,i));
+  for (const r of [-.45,.45]) rails.push(slab(.07,.05,60,0xd5e4ff, l*LANE+r,-.02,20));
+}
+const sides = [-1,1].map(s=>slab(14,.1,60,0x2f2a66, s*9.8,-.16,20));
+
+// mapas: ceu, chao, dormentes, trilhos, lateral, enfeite e particula
+const MAPS = {
+  estacao:['Estação Kai',0x1b1740,0x453d8c,0x8a4b2a,0xd5e4ff,0x2f2a66,'posts'],
+  selva:['Trilha Verde',0x8fd3ff,0x9a6b3f,0x6b3f24,0x8d98a8,0x4f9a3a,'trees',[0x3f8f2f,0x6cbb3c]],
+  deserto:['Deserto Dourado',0x9a6ad6,0xe07f4f,0x7a3b33,0xc9b6c4,0xf0a35e,'palms'],
+  lanternas:['Rua das Lanternas',0x141a4a,0x34327a,0x1d1c48,0x8f9be0,0x232a63,'street',[0xff5fa2,0xffb04a,0x4ad9ff]],
+  mar:['Túnel do Mar',0x1d8fb8,0x8a4a36,0x55291f,0xbfe6f5,0x14678a,'tunnel',0,'bubbles'],
+  bosque:['Bosque de Outono',0x6db8ff,0x8b6a4a,0x5a3a28,0xd5e4ff,0x8fbf3c,'gates',[0xf2a21e,0xd9661f,0x3f9a4a]],
+  ponte:['Ponte da Noite',0x221a55,0x3a2f5c,0x8a3f35,0xb9a8e8,0x14123a,'bridge'],
+  natal:['Cidade de Natal',0x0f2260,0x7d93d6,0x4a3a78,0xc4d2ff,0xaec0f2,'street',[0xffd36b,0xff5a4d,0x6bff9c],'snow'],
+  neve:['Vale da Neve',0x2b3f9e,0xcfe2ff,0x6b4426,0xf2c23a,0xf4f9ff,'pines',0,'snow'],
+  abobora:['Noite das Abóboras',0x3c1a63,0x574052,0x35243a,0xa99ab5,0x22142e,'pumpkins'],
+  neon:['Cidade Neon',0x1c1748,0x2b2d52,0x1a1b35,0x4ae8ff,0x151438,'neon',[0x4ae8ff,0xff4ad8,0x8b6bff]],
+  rosa:['Parque Rosa',0xbfe6ff,0xf06fc0,0xe58a3a,0xe9e4f5,0xff8fd4,'trees',[0xff4fb8,0xff84cf],'petals']
+};
+const SPAN = 56, scenery = {}, flakes = new THREE.Group(); track.add(flakes);
+let mapId = 'estacao', scene3d = null;
+const flakeMat = new THREE.MeshBasicMaterial({color:0xffffff}), flakeGeo = box(.07,.07,.07);
+for (let i=0;i<120;i++){
+  const f = new THREE.Mesh(flakeGeo,flakeMat);
+  f.position.set((Math.random()-.5)*14, Math.random()*7, Math.random()*40-6); flakes.add(f);
+}
+function buildScenery(kind, colors){
+  const all = new THREE.Group(), items = [], cache = new Map();
+  const mat = (c,glow) => { const k = c+':'+!!glow; if (!cache.has(k)) cache.set(k, glow ? new THREE.MeshBasicMaterial({color:c}) : toon(c)); return cache.get(k); };
+  const pick = (list,i) => list[i%list.length];
+  for (let i=0;i<14;i++){
+    const g = new THREE.Group(); g.position.set(0,0,i*4-6); all.add(g); items.push(g);
+    const add = (geo,c,x,y,z=0,glow) => { const m = new THREE.Mesh(geo,mat(c,glow)); m.position.set(x,y,z); g.add(m); return m; };
+    for (const s of [-1,1]){
+      const n = i+(s>0?1:0), far = 3.9+(n%3)*.5;
+      if (kind==='posts') add(box(.22,1.8,.22), n%2?0xe8335d:0x1fb5a8, s*3.3,.9);
+      if (kind==='trees'){ add(tube(.16,.22,1.6),0x7a4a2c, s*far,.8); add(ball(1),pick(colors,n), s*far,2.2); add(ball(.65),pick(colors,n+1), s*(far+.8),1.8,.8); }
+      if (kind==='pines'){
+        add(tube(.14,.18,.6),0x6b4426, s*far,.3);
+        for (let k=0;k<3;k++) add(new THREE.ConeGeometry(1-k*.24,1,10), k===2?0xffffff:0x2f7d63, s*far,1+k*.6);
+        if (n%3===0){ add(tube(.11,.11,1.8),0xe8333f, s*3.2,.9); add(tube(.12,.12,.3),0xffffff, s*3.2,1.2); add(ball(.17),0xe8333f, s*3.2,1.85); }
+      }
+      if (kind==='palms'){
+        if (n%2){ add(tube(.13,.2,2.6),0x8a5a34, s*far,1.3); for (let a=0;a<6;a++){ const l = add(box(1.3,.06,.34),0x2f9a54, s*far+Math.cos(a)*.6,2.55,Math.sin(a)*.6); l.rotation.y = -a; l.rotation.z = -.2; } }
+        else { add(box(2,1.6+(n%4)*.4,3.4),0xd9664f, s*(far+1.2),.8+(n%4)*.2); add(new THREE.SphereGeometry(.7,16,8,0,Math.PI*2,0,Math.PI/2),0xf6c56b, s*(far+1.2),1.6+(n%4)*.4); }
+      }
+      if (kind==='street' || kind==='neon'){
+        const h = 2.6+(n*7%5)*.55, x = s*(far+1.2), c = pick(colors,n);
+        add(box(2.2,h,3.6), kind==='neon'?0x241f5e:(n%2?0x3b3f8f:0x7a3560), x,h/2);
+        for (let y=.8;y<h-.3;y+=.8) for (const z of [-1,0,1]) add(box(.06,.36,.5),(n+z+Math.round(y))%3?0xffd98a:0x1a1c40, x-s*1.13,y,z,true);
+        add(box(.1,kind==='neon'?.1:1.1,kind==='neon'?3.6:.45), c, x-s*1.2, kind==='neon'?h-.15:2.1, kind==='neon'?0:1.5, true);
+        if (kind==='street'){ add(tube(.05,.05,2),0x20224a, s*3.2,1); add(ball(.2),c, s*3.2,2.05,0,true); }
+        else add(box(.12,.05,3),c, s*2.85,.02,0,true);
+      }
+      if (kind==='tunnel'){
+        add(box(.5,.9,4),0x1b5f86, s*3.4,.45);
+        for (let k=0;k<3;k++) add(new THREE.ConeGeometry(.18,1+k*.3,8), k%2?0x3fd08a:0xff7a8a, s*(4.6+k*.8),.6+k*.15,k-1);
+        const fish = add(ball(.24), n%2?0xffb02e:0xf6f04a, s*(4.4+(n%3)*.6), 2+(n%4)*.6, (n%3)-1); fish.scale.x = .4;
+        add(new THREE.ConeGeometry(.16,.3,4),0xffffff, fish.position.x, fish.position.y, fish.position.z-.35).rotation.x = Math.PI/2;
+      }
+      if (kind==='gates'){
+        add(tube(.14,.2,1.5),0x6b4426, s*(far+.9),.75); add(new THREE.ConeGeometry(.95,2,7),pick(colors,n), s*(far+.9),2.3);
+        add(ball(.4),0x8d6b86, s*far,.25,1.5).scale.y = .6;
+      }
+      if (kind==='bridge'){
+        add(box(.12,.7,.12),0x4a55b8, s*3.1,.35); add(box(.08,.08,4),0x4a55b8, s*3.1,.7); add(ball(.09),0xffd36b, s*3.1,.82,0,true);
+        if (i%3===0){ add(box(.35,7,.35),0x4b2f7a, s*3.9,3.2); }
+        const cable = add(box(.07,.07,4.3),0x2a1d52, s*3.9, 3+Math.abs((i%3)-1)*1.4); cable.rotation.x = (i%3===0?-.3:.3);
+      }
+      if (kind==='pumpkins'){
+        for (let k=0;k<2;k++){ const p = add(ball(.34+k*.1),0xf07c1e, s*(3.4+k*1.1),.25,k*1.4); p.scale.y = .75; add(tube(.05,.07,.16),0x3f7a2a, p.position.x,.55+k*.05,k*1.4); }
+        if (n%2){ add(tube(.06,.06,2.1),0x0d0916, s*3.2,1.05); add(box(.3,.4,.3),0xffe06b, s*3.2,2.25,0,true); add(new THREE.ConeGeometry(.3,.25,4),0x0d0916, s*3.2,2.6); }
+        add(tube(.12,.3,3.4),0x1a0f22, s*(far+1.6),1.7).rotation.z = s*.25; add(box(1.8,.14,.14),0x1a0f22, s*(far+.6),2.9).rotation.z = -s*.3;
+      }
+    }
+    if (kind==='tunnel' && i%2===0) add(new THREE.TorusGeometry(3.9,.14,8,32,Math.PI),0x2b6fc4, 0,.4);
+    if (kind==='gates' && i%3===0){ for (const s of [-1,1]) add(box(.18,4.2,.18),0xc8302c, s*2.9,2.1); add(box(6,.18,.18),0xc8302c, 0,4.2); }
+    if (kind==='neon' && i%4===0) for (const s of [-1,1]) add(box(.7,.1,.1),0x4ae8ff, s*3.1,3.2,0,true);
+  }
+  return {all, items};
+}
+function setMap(id){
+  mapId = Object.hasOwn(MAPS,id) ? id : 'estacao';
+  const [,sky,ground,tie,rail,side,kind,colors,fall] = MAPS[mapId];
+  if (scene3d) scene3d.all.visible = false;
+  if (!scenery[mapId]){ scenery[mapId] = buildScenery(kind, colors); track.add(scenery[mapId].all); }
+  scene3d = scenery[mapId]; scene3d.all.visible = true;
+  track.children[0].material.color.setHex(ground);
+  for (const m of ties) m.material.color.setHex(tie);
+  for (const m of rails) m.material.color.setHex(rail);
+  for (const m of sides) m.material.color.setHex(side);
+  flakes.visible = !!fall; flakes.userData.fall = fall;
+  flakeMat.color.setHex(fall==='petals' ? 0xff7ac8 : fall==='bubbles' ? 0xbdf2ff : 0xffffff);
+}
+function sky(){ const c = MAPS[mapId][1]; scene.background = new THREE.Color(c); scene.fog = new THREE.Fog(c,24,58); }
+function scroll(dt){
+  for (const m of ties){ m.position.z -= dt*9; if (m.position.z < -8) m.position.z += 60; }
+  for (const m of scene3d.items){ m.position.z -= dt*9; if (m.position.z < -8) m.position.z += SPAN; }
+  if (flakes.visible) for (const f of flakes.children){
+    f.position.y += dt*(flakes.userData.fall==='bubbles' ? 1.2 : -1.3); f.position.z -= dt*3;
+    if (f.position.y<0) f.position.y += 7; else if (f.position.y>7) f.position.y -= 7;
+    if (f.position.z<-6) f.position.z += 40;
+  }
+}
+
+const glass = toon(0x8fe3ff), lamp = new THREE.MeshBasicMaterial({color:0xfff6a8});
+function makeTrain(len,color,speed){
+  const g = new THREE.Group(), body = toon(color);
+  const add = (w,h,d,mat,x,y,z,line=0)=>part(g,box(w,h,d),mat,x,y,z,line);
+  add(1,1.5,len,body, 0,1.02,0, .03);
+  add(.84,.16,len-.2,M.dark, 0,1.85,0, .02);
+  add(1.02,.12,len+.02,M.white, 0,.66,0);
+  for (let z=-len/2+.6; z<len/2-.3; z+=.85) add(1.03,.45,.55,glass, 0,1.33,z);
+  add(.74,.55,.04,glass, 0,1.38,-len/2-.01);
+  for (const x of [-.3,.3]) add(.17,.14,.05,speed>9 ? lamp : M.black, x,.62,-len/2-.02);
+  add(.9,.14,.12,M.gold, 0,.33,-len/2-.04);
+  for (const z of [-len/2+.7,len/2-.7]) for (const x of [-.36,.36]){
+    part(g,tube(.19,.19,.14),M.black,x,.19,z,0).rotation.z = Math.PI/2;
+  }
+  g.scale.set(.95,.78,1); g.visible = false; g.userData = {len,speed,lane:0}; track.add(g);
+  return g;
+}
+// parados andam junto com o chao (9); os outros vem na direcao do jogador
+const trains = [makeTrain(3,0x1fb5a8,9), makeTrain(4,0x5f55c9,9), makeTrain(2.5,0xc97b2a,9),
+  makeTrain(3.5,0xe8335d,15), makeTrain(3,0xff5a3c,14)];
+
+const coins = Array.from({length:36},()=>{
+  const c = part(track, tube(.2,.2,.06), toon(0xffc53d), 0,0,0, .02);
+  c.rotation.x = Math.PI/2; c.visible = false; return c;
+});
+const stripes = document.createElement('canvas'); stripes.width = stripes.height = 128;
+const brush = stripes.getContext('2d');
+brush.fillStyle = '#f4f4f4'; brush.fillRect(0,0,128,128);
+brush.strokeStyle = '#e23b2e'; brush.lineWidth = 20;
+for (let y=-40;y<190;y+=44){ brush.beginPath(); brush.moveTo(0,y); brush.lineTo(64,y+40); brush.lineTo(128,y); brush.stroke(); }
+const chevron = new THREE.MeshBasicMaterial({map:new THREE.CanvasTexture(stripes)});
+function makeBarrier(tall){
+  const g = new THREE.Group(), wood = toon(0xd9936a);
+  const add = (w,h,d,mat,x,y,z=0)=>part(g,box(w,h,d),mat,x,y,z,.02);
+  add(1.3,.12,.5,M.dark, 0,.06);
+  for (const x of [-.45,.45]) add(.14,tall?1.6:.55,.14,wood, x,tall?.85:.34);
+  if (tall){
+    add(1.25,.85,.1,chevron, 0,1.25);
+    for (const x of [-.55,.55]) for (const y of [.86,1.64]) part(g,ball(.1),M.dark,x,y,-.06,.015);
+  } else {
+    for (let i=0;i<5;i++) add(.27,.3,.12, i%2 ? M.white : M.scarfRed, -.54+i*.27,.55);
+    for (const x of [-.5,.5]) part(g,tube(.11,.11,.08),M.dark,x,.55,-.1,.015).rotation.x = Math.PI/2;
+  }
+  g.scale.set(.75, tall?.82:.65, .75); g.visible = false; g.userData = {len:.5, speed:9, lane:0, tall}; track.add(g);
+  return g;
+}
+M.scarfRed = toon(0xe23b2e);
+const barriers = [false,false,false,true,true,true].map(makeBarrier);
+const keys = Object.keys(joints);
+const zero = () => Object.fromEntries(keys.map(k=>[k,[0,0,0]]));
+const base = () => { const p = zero(); p.shL=[0,0,14]; p.shR=[-12,0,-16]; p.elL=[-14,0,0]; p.elR=[-35,0,0]; return p; };
+let manual = base(), mode = 'idle', t = 0;
+
+const S = Math.sin, max = Math.max;
+function walk(p,t,f,leg,arm,lean){
+  const a = S(t*f), c = Math.cos(t*f);
+  p.hpL=[-leg*a,0,0]; p.hpR=[leg*a,0,0];
+  p.knL=[5+leg*1.6*max(0,c),0,0]; p.knR=[5+leg*1.6*max(0,-c),0,0];
+  p.shL=[arm*a,0,12]; p.shR=[-arm*a*.7-8,0,-14];
+  p.elL=[-20-arm*.6,0,0]; p.elR=[-35-arm*.4,0,0];
+  p.spine=[lean,8*a,0]; p.neck=[-lean*.6,-6*a,0]; p.hips=[0,-7*a,0];
+}
+const anims = {
+  idle:['Parado',(p,t)=>{const b=S(t*2.4); p.spine=[2*b,0,0]; p.neck=[-2*b,8*S(t*.7),0]; p.shL=[0,0,14+3*b]; p.shR=[-12,0,-16-3*b]; p.knL=p.knR=[5+4*b,0,0]; p.hpL=p.hpR=[-3-2*b,0,0];}],
+  walk:['Andar',(p,t)=>walk(p,t,6,28,30,4)],
+  run:['Correr',(p,t)=>walk(p,t,10,48,58,18)],
+  wave:['Acenar',(p,t)=>{p.shL=[0,0,145]; p.elL=[0,0,28+28*S(t*9)]; p.wrL=[0,0,18*S(t*9)]; p.neck=[0,0,8]; p.spine=[0,0,-4];}],
+  hit:['Golpe',(p,t)=>{
+    const u=(t%1.2)/1.2, k = u<.45 ? u/.45 : u<.6 ? 1-(u-.45)/.15*2 : -1+(u-.6)/.4;
+    const w=max(0,k), d=max(0,-k);
+    p.shR=[-20-140*w-50*d,0,-20-25*w]; p.elR=[-35-50*w+25*d,0,0]; p.wrR=[40*d,0,0];
+    p.spine=[-10*w+22*d,-35*w+30*d,0]; p.shL=[-30,0,35]; p.elL=[-50,0,0];
+    p.hpL=[-25,0,6]; p.knL=[30,0,0]; p.anL=[-5,0,0]; p.hpR=[18,0,-6]; p.knR=[14,0,0];}],
+  jump:['Pular',(p,t)=>{
+    const u=(t%1.4)/1.4, air = u>.25&&u<.8 ? S((u-.25)/.55*Math.PI) : 0;
+    const crouch = u<=.25 ? S(u/.25*Math.PI) : u>=.8 ? S((u-.8)/.2*Math.PI) : 0;
+    p.hpL=p.hpR=[-55*crouch-25*air,0,0]; p.knL=p.knR=[95*crouch+50*air,0,0]; p.anL=p.anR=[-38*crouch+15*air,0,0];
+    p.spine=[22*crouch,0,0]; p.shL=[35*crouch-20*air,0,15+115*air]; p.shR=[35*crouch-20*air,0,-15-115*air];
+    return air*.8;}],
+  surf:['Surfar',(p)=>{
+    if (crash>0){
+      p.spine=[-35,0,0]; p.neck=[-20,0,12]; p.shL=[-40,0,110]; p.shR=[-40,0,-110];
+      p.hpL=[-50,0,15]; p.hpR=[-20,0,-15]; p.knL=p.knR=[45,0,0]; return 0;
+    }
+    if (roll>0){
+      p.spine=[55,0,0]; p.neck=[40,0,0]; p.hpL=p.hpR=[-115,0,0]; p.knL=p.knR=[135,0,0];
+      p.shL=[-55,0,12]; p.shR=[-55,0,-12]; p.elL=p.elR=[-100,0,0]; return 0;
+    }
+    if (air){
+      p.hpL=[-75,0,0]; p.knL=[100,0,0]; p.hpR=[15,0,0]; p.knR=[75,0,0];
+      p.shL=[-130,0,25]; p.shR=[40,0,-35]; p.elL=[-30,0,0]; p.elR=[-50,0,0]; p.spine=[12,0,0];
+      return 0;
+    }
+    walk(p,t,12,52,70,16);
+  }],
+  pose:['Posar',p=>{ for (const k of keys) p[k]=manual[k].slice(); }]
+};
+
+const ROLL = .5, GRAV = 28, JUMPV = 10.8, ROOF = 1.5;
+let py = 0, vy = 0, air = false;
+let lane = 0, laneX = 0, roll = 0;
+let crash = 0, wait = 0;
+const SPAWN = 46;
+function clearTrains(){ for (const g of trains) g.visible = false; for (const c of coins) c.visible = false; for (const g of barriers) g.visible = false; barrierWait = 2; waveWait = 9; waves = 0; wait = .8; coinWait = 0; }
+let time = 0, stopped = false;
+const clockText = t => String(Math.floor(t/60)).padStart(2,'0')+':'+(Math.floor(t*100)%6000/100).toFixed(2).padStart(5,'0');
+let byCoin = false, coinWait = 0, run = 0, meters = 0, over = false;
+function runCoins(dt){
+  meters += dt*9; coinWait -= dt;
+  waveWait -= dt;
+  if (waveWait<=0) spawnWave();
+  else if (coinWait<=0){
+    const row = coins.filter(c=>!c.visible).slice(0,3);
+    const lane = anyLane().find(l=>!used(l,31.1,2.6,9));
+    if (row.length===3 && lane!==undefined){
+      row.forEach((c,i)=>{ c.userData.lane = lane; c.position.set(lane*LANE,.55,30+i*1.1); c.visible = true; });
+      coinWait = save.nocoin ? 1.3 : 1.8;
+    } else coinWait = .2;
+  }
+  for (const c of coins){
+    if (!c.visible) continue;
+    c.position.z -= dt*9; c.rotation.z += dt*5;
+    if (c.position.z < -6) c.visible = false;
+    else if (Math.abs(c.position.x-laneX)<.6 && Math.abs(c.position.z)<.4 && Math.abs(py+.7-c.position.y)<.75){
+      c.visible = false; stopped = true;
+      if (save.nocoin){ crash = 1.3; byCoin = true; } else { run++; save.coins++; }
+    }
+  }
+}
+function span(g,z){ const h = g.userData.len/2+.4, v = g.userData.speed; return [(z-h)/v,(z+h)/v]; }
+// verdadeiro se os dois se encontrariam na mesma pista antes de sumirem
+function meets(z,len,speed,o){
+  const oz = o.position.z, olen = o.userData.len ?? .4, ov = o.userData.speed ?? 9;
+  const gap = (len+olen)/2 + 2;
+  const end = Math.max(0, Math.min((z+len/2+8)/speed, (oz+olen/2+8)/ov));
+  const d0 = z-oz, d1 = d0-(speed-ov)*end;
+  return Math.min(d0,d1) < gap && Math.max(d0,d1) > -gap;
+}
+const used = (lane,z,len,speed) => [...trains,...barriers,...coins].some(o=>o.visible && o.userData.lane===lane && meets(z,len,speed,o));
+const anyLane = () => [-1,0,1].sort(()=>Math.random()-.5);
+let waveWait = 9, waves = 0;
+// tres arcos de moedas sobre tres barreiras, uma por pista
+function spawnArc(){
+  const mid = 40, half = 3.4;
+  if ([-1,0,1].some(l=>used(l,mid,half*2+.4,9))) return false;
+  // normal: barreira baixa e o arco segue o pulo; no coin: barreira alta, moedas so em cima
+  const trio = barriers.filter(g=>g.userData.tall===!!save.nocoin);
+  const free = coins.filter(c=>!c.visible);
+  if (trio.some(g=>g.visible) || free.length<21) return false;
+  let i = 0;
+  [-1,0,1].forEach((lane,n)=>{
+    trio[n].userData.lane = lane; trio[n].position.set(lane*LANE,0,mid); trio[n].visible = true;
+    for (let k=-3;k<=3;k++){
+      const c = free[i++], rise = 1-(k/3.4)**2;
+      c.userData.lane = lane; c.position.set(lane*LANE, save.nocoin ? 1.8+rise*.7 : .7+2.05*rise, mid+k); c.visible = true;
+    }
+  });
+  return true;
+}
+function spawnWave(){
+  if (waves%2===0){ if (spawnArc()){ waves++; waveWait = 12+Math.random()*6; coinWait = 2; } return; }
+  // no coin usa fileira curta, que da para passar com um pulo
+  const size = save.nocoin ? 4 : 8, len = (size-1)*1.1+.4, z = 36+(size-1)*.55;
+  if ([-1,0,1].some(l=>used(l,z,len,9))) return;
+  const free = coins.filter(c=>!c.visible); if (free.length<size*3) return;
+  let i = 0;
+  for (const lane of [-1,0,1]) for (let k=0;k<size;k++){
+    const c = free[i++]; c.userData.lane = lane; c.position.set(lane*LANE,.55,36+k*1.1); c.visible = true;
+  }
+  waves++; waveWait = 12+Math.random()*6; coinWait = 2;
+}
+function spawn(){
+  const free = trains.filter(g=>!g.visible), busy = trains.filter(g=>g.visible);
+  if (!free.length || waveWait<=0) return;
+  const g = free[Math.floor(Math.random()*free.length)], {len,speed} = g.userData;
+  const z = SPAWN + len/2, [a,b] = span(g,z);
+  // nunca bloquear as tres pistas ao mesmo tempo
+  if (busy.filter(o=>{ const [c,d] = span(o,o.position.z); return a<d+.6 && c<b+.6; }).length>1) return;
+  const lane = anyLane().find(l=>!busy.some(o=>o.userData.lane===l) && !used(l,z,len,speed));
+  if (lane===undefined) return;
+  g.userData.lane = lane; g.position.set(lane*LANE,0,z); g.visible = true;
+}
+function spawnBarrier(){
+  const free = barriers.filter(g=>!g.visible); if (!free.length || waveWait<=0) return;
+  const g = free[Math.floor(Math.random()*free.length)];
+  const lane = anyLane().find(l=>!used(l,40,.5,9)); if (lane===undefined) return;
+  g.userData.lane = lane; g.position.set(lane*LANE,0,40); g.visible = true;
+}
+let barrierWait = 2;
+function runBarriers(dt){
+  barrierWait -= dt;
+  if (barrierWait<=0){ spawnBarrier(); barrierWait = 1.3+Math.random(); }
+  for (const g of barriers){
+    if (!g.visible) continue;
+    g.position.z -= dt*9;
+    if (g.position.z < -6) g.visible = false;
+    else if (Math.abs(g.position.x-laneX)<.72 && Math.abs(g.position.z)<.35 &&
+      (g.userData.tall ? roll<=0 && py<1.3 : py<.32)) crash = 1.3;
+  }
+}
+const under = g => g.visible && Math.abs(g.position.x-laneX)<.72 && Math.abs(g.position.z)<g.userData.len/2+.3;
+function fall(dt){
+  const ground = trains.some(under) && py>=ROOF-.35 ? ROOF : 0;
+  vy -= GRAV*dt; py += vy*dt;
+  if (py<=ground && vy<=0){ py = ground; vy = 0; air = false; } else air = true;
+}
+function runTrains(dt){
+  wait -= dt;
+  if (wait<=0){ spawn(); wait = .7+Math.random()*.6; }
+  for (const g of trains){
+    if (!g.visible) continue;
+    g.position.z -= dt*g.userData.speed;
+    const h = g.userData.len/2;
+    if (g.position.z+h < -8) g.visible = false;
+    else if (under(g) && py<ROOF-.35) crash = 1.3;
+  }
+}
+function act(a){
+  if (mode!=='surf' || crash>0 || paused) return;
+  // camera fica atras: a direita da tela e -x
+  if (a==='l') lane = Math.min(1,lane+1);
+  if (a==='r') lane = Math.max(-1,lane-1);
+  if (a==='u' && !air){ vy = JUMPV; air = true; roll = 0; }
+  if (a==='d' && roll<=0){ roll = ROLL; if (air) vy = -17; }
+}
+for (const b of document.querySelectorAll('#pad button')) b.onclick = () => act(b.dataset.m);
+addEventListener('keydown', e => {
+  const a = {ArrowLeft:'l',ArrowRight:'r',ArrowUp:'u',ArrowDown:'d'}[e.key];
+  if (a && mode==='surf'){ e.preventDefault(); act(a); }
+});
+const animRow = document.getElementById('anims');
+for (const [k,[label]] of Object.entries(anims)){
+  if (k==='surf') continue;
+  const b = document.createElement('button'); b.textContent = label; b.dataset.k = k;
+  b.onclick = () => setMode(k); animRow.appendChild(b);
+}
+const hint = document.querySelector('h1 small'), HINT = 'pule a barreira baixa, role sob a alta';
+function setMode(k){
+  mode = k; t = 0; paused = false;
+  document.getElementById('pause').hidden = k!=='surf';
+  const surf = k==='surf';
+  lane = laneX = roll = crash = py = vy = 0; air = false; over = byCoin = stopped = false; run = meters = time = 0; clearTrains();
+  preview = false; scene.background = null; scene.fog = null; if (surf){ setMap(save.map); sky(); }
+  root.position.x = 0; root.rotation.z = 0; joints.hips.rotation.x = 0;
+  track.visible = surf; floor.visible = ring.visible = sword.visible = !surf; sword.visible = !surf;
+  document.getElementById('pad').hidden = !surf;
+  document.getElementById('jointRow').hidden = surf;
+  animRow.hidden = surf;
+  document.getElementById('panel').hidden = !surf;
+  for (const n of document.querySelectorAll('.jc')) n.hidden = surf;
+  hint.textContent = surf ? HINT : '';
+  for (const b of animRow.children) b.setAttribute('aria-pressed', b.dataset.k===k);
+  sliders();
+}
+const sel = document.getElementById('joint');
+for (const k of keys) sel.add(new Option(names[k],k));
+const inputs = ['x','y','z'].map(id=>document.getElementById(id));
+function glow(){ for (const h of handles) h.material.emissive.setHex(h.userData.key===sel.value ? 0x994400 : 0); }
+function sliders(){
+  inputs.forEach((el,i)=>{ el.value = Math.round(manual[sel.value][i]); el.nextElementSibling.textContent = mode==='pose' ? el.value+'°' : ''; });
+  glow();
+}
+function capture(){
+  if (mode==='pose') return;
+  for (const k of keys){ const r = joints[k].rotation; manual[k] = [r.x,r.y,r.z].map(THREE.MathUtils.radToDeg); }
+  setMode('pose');
+}
+function pick(k){ capture(); sel.value = k; sliders(); }
+sel.onchange = () => pick(sel.value);
+inputs.forEach((el,i)=>el.oninput = () => { const v = +el.value; capture(); el.value = v; manual[sel.value][i] = v; el.nextElementSibling.textContent = v+'°'; });
+document.getElementById('reset').onclick = () => { manual = base(); setMode('pose'); };
+
+let start = null;
+let yaw = .5, pitch = .15, dist = 6.6, pinch = 0, moved = 0;
+const pts = new Map(), ray = new THREE.Raycaster();
+const el = renderer.domElement;
+el.onpointerdown = e => { el.setPointerCapture(e.pointerId); start = [e.clientX,e.clientY]; pts.set(e.pointerId,[e.clientX,e.clientY]); moved = pts.size>1 ? 99 : 0; pinch = 0; };
+el.onpointermove = e => {
+  const prev = pts.get(e.pointerId); if (!prev) return;
+  if (mode==='surf'){
+    if (start){
+      const sx = e.clientX-start[0], sy = e.clientY-start[1];
+      if (Math.max(Math.abs(sx),Math.abs(sy))>30){ act(Math.abs(sx)>Math.abs(sy) ? (sx>0?'r':'l') : (sy>0?'d':'u')); start = null; }
+    }
+    return;
+  }
+  const dx = e.clientX-prev[0], dy = e.clientY-prev[1];
+  pts.set(e.pointerId,[e.clientX,e.clientY]); moved += Math.abs(dx)+Math.abs(dy);
+  if (pts.size===2){
+    const [a,b] = [...pts.values()], d = Math.hypot(a[0]-b[0],a[1]-b[1]);
+    if (pinch) dist = THREE.MathUtils.clamp(dist*pinch/d,3.5,11);
+    pinch = d;
+  } else { yaw -= dx*.009; pitch = THREE.MathUtils.clamp(pitch+dy*.006,-.15,1.1); }
+};
+el.onpointerup = e => {
+  pts.delete(e.pointerId); pinch = 0;
+  if (mode==='surf' || moved>7) return;
+  const r = el.getBoundingClientRect();
+  ray.setFromCamera({x:(e.clientX-r.left)/r.width*2-1, y:-(e.clientY-r.top)/r.height*2+1}, camera);
+  const hit = ray.intersectObjects(handles,false)[0];
+  if (hit) pick(hit.object.userData.key);
+};
+el.onpointercancel = e => pts.delete(e.pointerId);
+el.addEventListener('wheel', e => { e.preventDefault(); dist = THREE.MathUtils.clamp(dist+e.deltaY*.005,3.5,11); }, {passive:false});
+
+new ResizeObserver(()=>{
+  const w = stage.clientWidth, h = stage.clientHeight;
+  renderer.setSize(w,h); camera.aspect = w/h; camera.updateProjectionMatrix();
+}).observe(stage);
+
+const clock = new THREE.Clock(), v = new THREE.Vector3();
+function frame(){
+  const delta = Math.min(clock.getDelta(),.05), dt = paused ? 0 : delta; t += dt;
+  const p = zero(), lift = anims[mode][1](p,t) || 0;
+  const k = mode==='pose' ? 1 : 1-Math.exp(-dt*18);
+  for (const key of keys){
+    const r = joints[key].rotation;
+    ['x','y','z'].forEach((a,i)=>r[a] += (THREE.MathUtils.degToRad(p[key][i])-r[a])*k);
+  }
+  const blink = (performance.now()%3200)<120 ? .12 : 1;
+  eyes.forEach(e=>e.scale.y = blink);
+  tail.rotation.x = .35 + (mode==='run' ? .7 : 0) + S(t*5)*.09;
+  const surf = mode==='surf';
+  if (surf && crash>0){
+    roll = 0; joints.hips.rotation.x = 0;
+    if (!over){ crash -= dt; if (crash<=0){ crash = .001; over = true; if (save.nocoin) save.best = Math.max(save.best||0, Math.floor(meters)); persist(); document.getElementById('pause').hidden = true; show('over'); } }
+  } else if (surf){
+    laneX += (lane*LANE-laneX)*(1-Math.exp(-dt*12));
+    root.position.x = laneX;
+    root.rotation.z = -(lane*LANE-laneX)*.25;
+    if (roll>0){
+      roll = max(0,roll-dt);
+      joints.hips.rotation.x = roll>0 ? (1-roll/ROLL)*Math.PI*2 : 0;
+    } else joints.hips.rotation.x = 0;
+    scroll(dt);
+    runTrains(dt); runBarriers(dt); if (!crash) fall(dt); runCoins(dt);
+    if (!stopped && !crash) time += dt;
+  }
+  if (preview) scroll(dt);
+  root.position.y = 0; root.updateMatrixWorld(true);
+  let low = Infinity;
+  for (const f of feet) low = Math.min(low, f.getWorldPosition(v).y);
+  if (surf && roll>0){
+    // no rolamento, cabeca e quadril tambem encostam no chao
+    low = Math.min(low, joints.neck.localToWorld(v.set(0,.43,0)).y-.46*SIZE, joints.hips.getWorldPosition(v).y-.28*SIZE);
+  }
+  root.position.y = lift + (surf ? py : 0) - low;
+  const d = dist * Math.max(1, .8/camera.aspect);
+  camera.position.set(S(yaw)*Math.cos(pitch)*d, 1.35+S(pitch)*d, Math.cos(yaw)*Math.cos(pitch)*d);
+  camera.lookAt(0,1.35,0);
+  if (looking && !menu.hidden){
+    // gira o boneco de perto, acima dos botoes
+    yaw += dt*.8;
+    camera.position.set(S(yaw)*4.2, 1.1, Math.cos(yaw)*4.2);
+    camera.lookAt(0,.15,0);
+  }
+  if (surf || preview){
+    const f = max(1, 1.05/camera.aspect);
+    camera.position.set(laneX*.35, 4.2*f+py*.6, -6.5*f);
+    camera.lookAt(laneX*.35, .4+py*.5, 4);
+  }
+  if (surf){ const msg = crash>0 ? (byCoin ? 'pegou moeda!' : 'bateu!') : save.nocoin ? 'não encoste nas moedas' : HINT; if (hint.textContent!==msg) hint.textContent = msg; }
+  const clockNow = surf ? clockText(time) : '';
+  if (timer.textContent!==clockNow) timer.textContent = clockNow;
+  timer.classList.toggle('stop', stopped);
+  const score = surf ? Math.floor(meters)+' m  •  '+(save.nocoin ? '🚫🪙' : '🪙 '+(isBoss() ? '∞' : run)) : '';
+  if (hud.textContent!==score) hud.textContent = score;
+  // fora do claude.ai nao ha como saber o dono: vale quem entrou com a senha
+  tag.visible = isBoss();
+  tag.position.set(root.position.x, (surf ? py : 0)+1.85, root.position.z);
+  tagMat.color.setHSL((performance.now()/2000)%1, 1, .6);
+  renderer.render(scene,camera);
+  requestAnimationFrame(frame);
+}
+const SKINS = {
+  classic:['Clássico',0,0x1fb5a8,0xff5a3c,0xe8335d,0x8a4b2a],
+  craque:['Craque Moicano',100,0xf4f6fa,0x3b2416,0xffffff,0xff6a2a],
+  ninja:['Ninja Turquesa',150,0x2a2f7a,0xe8eefc,0x19d3c5,0x1c1f4a],
+  astro:['Astronauta Lunar',null,0xeef2fb,0xff5a3c,0x3f7bff,0x8b93ad],
+  robo:['Robô Faísca',null,0x7f8ba6,0x4ae8ff,0xffc53d,0x3d4660],
+  pirata:['Pirata dos Trilhos',null,0x7d1f2e,0x2b1a12,0xffc53d,0x241a16],
+  cavaleiro:['Cavaleiro de Prata',null,0xb9c6de,0x2b1a12,0xc92b3d,0x6d7894],
+  chef:['Chef Pimenta',null,0xffffff,0x5a3218,0xe23b2e,0x222230],
+  bombeiro:['Bombeiro Alerta',null,0xc8302c,0x3b2416,0xffd23d,0x1d1c28],
+  dino:['Dino Verde',null,0x46b04a,0x46b04a,0xffa62b,0x2e7a33],
+  abelha:['Abelha Veloz',null,0xffcd29,0x1c1726,0x1c1726,0x1c1726],
+  vaqueiro:['Vaqueiro do Trem',null,0xb5794a,0x3b2416,0x2f9a54,0x5c3520],
+  dez:['Camisa 10',null,0xffd91f,0x140d0a,0x1c8f4a,0x20202a],
+  panda:['Panda Bambu',null,0x22202b,0x22202b,0x46b04a,0x22202b],
+  tubarao:['Tubarão Azul',null,0x3f78b8,0x3f78b8,0xffffff,0x2b4f7d],
+  rei:['Rei dos Trilhos',null,0x5b2d9a,0x8a5a2a,0xf4f1ff,0x3a1d66],
+  farao:['Faraó Dourado',null,0xf2c14e,0x17120f,0x1f62c9,0xc9962b],
+  esqueleto:['Esqueleto Neon',null,0x141320,0x39ff88,0x39ff88,0x141320],
+  pinguim:['Pinguim Polar',null,0x23304f,0x23304f,0xff8a1e,0xff8a1e],
+  detetive:['Detetive Noturno',null,0x8a7456,0x3b2416,0x7a2a2a,0x2b211a],
+  mago:['Mago Estelar',null,0x1f7a72,0xdfe6f5,0xffd23d,0x14514c],
+  alien:['Visitante Alien',null,0xc7cede,0xc7cede,0x9b5cff,0x6b7390],
+  lenhador:['Lenhador Forte',null,0xb5342c,0x8a3f1c,0x3b2416,0x4a2c18]};
+const timer = document.getElementById('timer'), hud = document.getElementById('hud'), menu = document.getElementById('menu');
+const PASS = 'd0251765c328da48addf70be9bf8a4bc89d4184d583ac4223ecadba28662c889';
+const freshSave = () => ({coins:0, owned:['classic'], skin:'classic', used:[]});
+const load = (key, other) => { try { return JSON.parse(localStorage.getItem(key)) ?? other; } catch { return other; } };
+const store = (key, value) => { try { localStorage.setItem(key, JSON.stringify(value)); } catch {} };
+// contas ficam neste aparelho; a chave ganha '@' para nao colidir com nomes internos
+const accounts = load('kai-accounts', {}), codes = load('kai-codes', {}), times = load('kai-times', {});
+let signingIn = false, current = '', looking = null, chosenSkin = 'classic', paused = false, chosenMap = 'estacao', preview = false, chosen = 'classic', save = freshSave(), account = null, owner = false, db = null, user = null;
+// dono da pagina; fora do claude.ai, quem entrou com a senha do dono
+const isBoss = () => !!account && (account === '@gabriel' || (pageOwner ?? owner));
+const wallet = () => isBoss() ? '∞' : save.coins;
+function persist(){
+  if (account){ accounts[account].data = save; store('kai-accounts', accounts); store('kai-session', account); }
+}
+function enterAccount(key){
+  account = key; save = {...freshSave(), ...accounts[key].data};
+  wear(save.skin); theme();
+}
+function logout(){
+  persist(); account = null; owner = false; save = freshSave(); store('kai-session', null);
+  wear('classic'); theme();
+}
+async function createAccount(name, pass){
+  name = name.trim();
+  if (name.length<3) return 'Nome precisa de 3 letras ou mais.';
+  if (pass.length<4) return 'Senha precisa de 4 caracteres ou mais.';
+  const key = '@'+name.toLowerCase();
+  if (Object.hasOwn(accounts,key)) return 'Essa conta já existe.';
+  const salt = [...crypto.getRandomValues(new Uint8Array(12))].join('.');
+  const hash = await sha(salt+':'+pass);
+  // a primeira conta herda o progresso salvo antes das contas existirem
+  const old = Object.keys(accounts).length ? null : load('kai-save', null);
+  accounts[key] = {name, salt, hash, data:{...freshSave(), ...old}};
+  enterAccount(key); persist(); return '';
+}
+async function login(name, pass){
+  const key = '@'+name.trim().toLowerCase();
+  if (!Object.hasOwn(accounts,key) || await sha(accounts[key].salt+':'+pass)!==accounts[key].hash) return 'Nome ou senha errados.';
+  enterAccount(key); persist(); return '';
+}
+addEventListener('pagehide', persist);
+// uniforme branco: cada peca guarda o material original para poder voltar
+const kit = [];
+const swap = (parent, test, mat) => parent.children.filter(m=>m.isMesh && test(m)).forEach(m=>kit.push([m, m.material, mat]));
+const has = mat => m => m.material===mat;
+kit.push([pelvis, pelvis.material, M.white]);
+swap(spine, has(M.boot), null); swap(spine, has(M.gold), null);
+for (const L of ['L','R']){
+  swap(joints['hp'+L], has(M.dark), M.white);
+  swap(joints['kn'+L], m=>m.material===M.dark || m.material===M.boot, M.white);
+  swap(joints['kn'+L], m=>m.material===M.gold, null);
+  swap(joints['el'+L], has(M.boot), L==='L' ? M.black : M.white);
+  swap(joints['wr'+L], has(M.boot), M.skin);
+}
+// bolinhas douradas e espada nao fazem parte do uniforme
+handles.filter(h=>h!==pelvis).forEach(h=>kit.push([h, h.material, /^(el|wr|neck)/.test(h.userData.key) ? M.skin : M.white]));
+sword.children.forEach(m=>kit.push([m, m.material, null]));
+// ninja original: mascara turquesa, laminas cruzadas e estrela nas costas
+const ninjaKit = [];
+handles.filter(h=>h!==pelvis).forEach(h=>ninjaKit.push([h, h.material, M.tunic]));
+sword.children.forEach(m=>ninjaKit.push([m, m.material, null]));
+const ninjaFace = new THREE.Group(), ninjaBack = new THREE.Group(); neck.add(ninjaFace); spine.add(ninjaBack);
+part(ninjaFace, new THREE.SphereGeometry(.462,24,12,0,Math.PI,Math.PI*.54,Math.PI*.32), M.scarf, 0,.43,0, 0);
+part(ninjaFace, new THREE.TorusGeometry(.445,.035,8,32), M.scarf, 0,.66,0, 0).rotation.x = Math.PI/2-.12;
+for (const s of [-1,1]){
+  const blade = new THREE.Group(); blade.position.set(0,.4,-.37); blade.rotation.z = s*.65; ninjaBack.add(blade);
+  part(blade, box(.08,.75,.05), M.steel, 0,0,0);
+  part(blade, box(.18,.05,.08), M.gold, 0,.4,0);
+  part(blade, tube(.035,.035,.22), M.black, 0,.53,0);
+}
+for (const a of [0,Math.PI/4]) part(ninjaBack, box(.2,.07,.03), M.gold, 0,.3,-.43, 0).rotation.z = a;
+for (const a of [Math.PI/2,-Math.PI/4]) part(ninjaBack, box(.2,.07,.03), M.gold, 0,.3,-.431, 0).rotation.z = a;
+const skinTone = 0xffc49a, mats = new Map();
+const paint = c => { if (!mats.has(c)) mats.set(c,toon(c)); return mats.get(c); };
+const looks = {};
+// cada visual: cor das pernas, maos e meias, o que esconder e os acessorios
+function makeLook(id){
+  const cfg = {
+    astro:{legs:0xeef2fb, hands:0x3f7bff}, robo:{legs:0x58627d, hands:0x3d4660, skin:0xaab6cc, hair:false, scarf:false},
+    pirata:{legs:0x1d1a26, hands:null}, cavaleiro:{legs:0x8f9cb8, hands:0x6d7894, hair:false},
+    chef:{legs:0x2b2b38, hands:null}, bombeiro:{legs:0x2a2a3a, hands:0xffd23d},
+    dino:{legs:0x46b04a, hands:0x46b04a, hair:false, scarf:false}, abelha:{legs:0x1c1726, hands:0x1c1726, hair:false, scarf:false},
+    vaqueiro:{legs:0x3a5a9a, hands:null},
+    panda:{legs:0x22202b, hands:0x22202b, skin:0xf7f7f2, hair:false}, tubarao:{legs:0x3f78b8, hands:0x3f78b8, hair:false, scarf:false},
+    rei:{legs:0x3a1d66, hands:null}, farao:{legs:0xf4efdc, hands:null, hair:false}, esqueleto:{legs:0x141320, hands:0xe9ecf5, skin:0xe9ecf5, hair:false, scarf:false},
+    pinguim:{legs:0x23304f, hands:0x23304f, skin:0xf7f7f2, hair:false}, detetive:{legs:0x3a3430, hands:null},
+    mago:{legs:0x14514c, hands:null}, alien:{legs:0xc7cede, hands:0x8fe36b, skin:0x8fe36b, hair:false, scarf:false},
+    lenhador:{legs:0x2f4a78, hands:null}, dez:{legs:0x1f5fd0, hands:null, hair:false, scarf:false, shorts:true}
+  }[id];
+  const list = [[pelvis, paint(cfg.legs)]], groups = [];
+  const put = (parent,test,mat) => parent.children.filter(m=>m.isMesh && test(m)).forEach(m=>list.push([m,mat]));
+  const is = mat => m => m.material===mat;
+  handles.filter(h=>h!==pelvis).forEach(h=>list.push([h, /^(el|wr|neck)/.test(h.userData.key) ? M.skin : M.tunic]));
+  sword.children.forEach(m=>list.push([m,null]));
+  for (const L of ['L','R']){
+    put(joints['hp'+L], is(M.dark), paint(cfg.legs));
+    if (cfg.shorts){ put(joints['kn'+L], is(M.dark), M.skin); put(joints['kn'+L], is(M.boot), paint(0xffffff)); put(joints['kn'+L], is(M.gold), null); }
+    else put(joints['kn'+L], is(M.dark), paint(cfg.legs));
+    put(joints['el'+L], is(M.boot), M.tunic);
+    put(joints['wr'+L], is(M.boot), cfg.hands===null ? M.skin : paint(cfg.hands));
+  }
+  if (cfg.hair===false) usualHair.forEach(m=>list.push([m,null]));
+  if (cfg.scarf===false) scarfParts.forEach(m=>list.push([m,null]));
+  const head = new THREE.Group(), body = new THREE.Group(); neck.add(head); spine.add(body); groups.push(head,body);
+  const add = (g,geo,c,x,y,z=0,line=.018) => part(g,geo,typeof c==='number'?paint(c):c,x,y,z,line);
+  const dome = (r,part_) => new THREE.SphereGeometry(r,24,14,0,Math.PI*2,0,Math.PI*part_);
+  if (id==='astro'){
+    const glassMat = new THREE.MeshBasicMaterial({color:0x8fe3ff, transparent:true, opacity:.25, depthWrite:false});
+    head.add(new THREE.Mesh(ball(.62),glassMat)); head.children[0].position.y = .48;
+    add(head, new THREE.TorusGeometry(.33,.07,10,28), 0xeef2fb, 0,.02).rotation.x = Math.PI/2;
+    add(body, box(.48,.52,.2), 0xc9d2e8, 0,.4,-.4); for (const x of [-.13,.13]) add(body, tube(.07,.09,.18), 0x3f7bff, x,.08,-.4);
+  }
+  if (id==='robo'){
+    add(head, box(.9,.32,.86), 0x7f8ba6, 0,.82); add(head, tube(.025,.025,.3), 0x3d4660, 0,1.12); add(head, ball(.08), 0x4ae8ff, 0,1.3);
+    for (const x of [-.45,.45]) add(head, tube(.13,.13,.12), 0xffc53d, x,.44).rotation.z = Math.PI/2;
+    add(body, box(.28,.2,.06), 0x4ae8ff, 0,.42,.3); add(body, box(.4,.34,.1), 0x3d4660, 0,.38,-.34);
+  }
+  if (id==='pirata'){
+    add(head, tube(.62,.62,.06), 0x1d1a26, 0,.8).scale.z = .75; add(head, tube(.3,.4,.32), 0x1d1a26, 0,.96); add(head, box(.16,.12,.04), 0xffffff, 0,.98,.37);
+    add(head, ball(.095), 0x15102a, -.15,.42,.43,0).scale.z = .35; add(head, box(.82,.035,.03), 0x15102a, 0,.52,.41,0).rotation.z = -.14;
+  }
+  if (id==='cavaleiro'){
+    add(head, dome(.49,.52), 0xb9c6de, 0,.5); add(head, box(.07,.3,.06), 0xb9c6de, 0,.42,.47); add(head, box(.09,.28,.56), 0xc92b3d, 0,1.05,-.08);
+    add(body, box(.62,.86,.04), 0xc92b3d, 0,.17,-.36).rotation.x = .2;
+  }
+  if (id==='chef'){
+    add(head, tube(.33,.33,.34), 0xffffff, 0,.98); add(head, ball(.42), 0xffffff, 0,1.22).scale.y = .6;
+    for (const y of [.52,.38,.24]) add(body, ball(.035), 0xe23b2e, .09,y,.31,0);
+  }
+  if (id==='bombeiro'){
+    add(head, dome(.5,.46), 0xc8302c, 0,.58); add(head, tube(.55,.55,.05), 0xc8302c, 0,.66); add(head, box(.18,.2,.05), 0xffd23d, 0,.86,.45);
+    add(body, tube(.35,.33,.07), 0xffd23d, 0,.29,0,0); add(body, tube(.14,.14,.55), 0x8b93ad, 0,.42,-.42);
+  }
+  if (id==='dino'){
+    add(head, dome(.5,.5), 0x46b04a, 0,.5,-.03);
+    for (let i=0;i<4;i++){ const q = (70+i*30)*Math.PI/180; add(head, new THREE.ConeGeometry(.1,.22,8), 0xffa62b, 0,.5+.57*Math.sin(q),-.03+.57*Math.cos(q)).rotation.x = Math.PI/2-q; }
+    add(body, new THREE.ConeGeometry(.19,.85,12), 0x46b04a, 0,-.08,-.6).rotation.x = -1.95;
+  }
+  if (id==='abelha'){
+    add(head, dome(.48,.44), 0x1c1726, 0,.5,-.02);
+    for (const x of [-.2,.2]){ add(head, tube(.02,.02,.34), 0x1c1726, x,1.08).rotation.z = -x; add(head, ball(.08), 0xffcd29, x*1.3,1.27); }
+    for (const y of [.2,.46]) add(body, tube(.33,.3,.1), 0x1c1726, 0,y,0,0);
+    for (const x of [-.34,.34]){ const w = add(body, ball(.3), 0xdff6ff, x,.55,-.4); w.scale.set(1,.55,.12); w.rotation.z = x>0?.5:-.5; }
+  }
+  if (id==='vaqueiro'){
+    add(head, tube(.66,.66,.05), 0x8a5a34, 0,.82).scale.z = .85; add(head, tube(.27,.36,.36), 0x8a5a34, 0,1.02); add(head, tube(.362,.37,.07), 0x2b1a12, 0,.9,0,0);
+    add(body, ball(.07), 0xffc53d, .14,.42,.3);
+  }
+  if (id==='dez'){
+    add(head, dome(.455,.45), M.hair, 0,.45,-.03,.015).rotation.x = -.35;
+    const c = document.createElement('canvas'); c.width = c.height = 128;
+    const p = c.getContext('2d'); p.font = '900 90px system-ui, sans-serif'; p.textAlign = 'center'; p.textBaseline = 'middle';
+    p.fillStyle = '#146b38'; p.fillText('10',64,68);
+    const n = new THREE.Mesh(new THREE.PlaneGeometry(.38,.38), new THREE.MeshBasicMaterial({map:new THREE.CanvasTexture(c), transparent:true}));
+    n.position.set(0,.4,-.34); n.rotation.y = Math.PI; body.add(n);
+  }
+  const cone = (r,h,n=14) => new THREE.ConeGeometry(r,h,n);
+  if (id==='panda'){
+    add(head, dome(.47,.36), 0xf7f7f2, 0,.47,-.02);
+    for (const x of [-.34,.34]) add(head, ball(.15), 0x22202b, x,.87);
+    for (const x of [-.16,.16]) add(head, ball(.14), 0x22202b, x,.42,.34,0).scale.z = .45;
+    add(body, ball(.2), 0xf7f7f2, 0,.34,.24,0).scale.z = .4;
+  }
+  if (id==='tubarao'){
+    add(head, dome(.49,.45), 0x3f78b8, 0,.5,-.02); add(head, cone(.14,.4,4), 0x3f78b8, 0,1.1,-.08).scale.x = .4;
+    for (const x of [-.24,-.08,.08,.24]) add(head, cone(.05,.12,4), 0xffffff, x,.66,.42,0).rotation.x = Math.PI;
+    add(body, cone(.17,.45,4), 0x3f78b8, 0,.45,-.45).rotation.x = -1.2;
+  }
+  if (id==='rei'){
+    add(head, tube(.31,.29,.18), 0xffc53d, 0,.94);
+    for (let i=0;i<6;i++){ const q = i*Math.PI/3; add(head, cone(.07,.2,4), 0xffc53d, Math.sin(q)*.27,1.11,Math.cos(q)*.27); }
+    add(head, ball(.06), 0xe23b2e, 0,.95,.31);
+    add(body, box(.66,.92,.04), 0xc92b3d, 0,.14,-.37).rotation.x = .2; add(body, box(.66,.11,.1), 0xffffff, 0,.62,-.33);
+  }
+  if (id==='farao'){
+    add(head, dome(.5,.44), 0xf2c14e, 0,.52,-.03); add(head, box(.09,.14,.1), 0x1f62c9, 0,.95,.37);
+    for (const x of [-.45,.45]){ add(head, box(.16,.66,.3), 0xf2c14e, x,.28,-.02); for (const y of [.12,.34,.56]) add(head, box(.18,.07,.32), 0x1f62c9, x,y,-.02,0); }
+    add(body, new THREE.TorusGeometry(.24,.06,8,24), 0x1f62c9, 0,.6,0).rotation.x = Math.PI/2;
+  }
+  if (id==='esqueleto'){
+    for (const x of [-.15,.15]) add(head, ball(.115), 0x141320, x,.42,.35,0).scale.z = .35;
+    for (const x of [-.1,-.035,.035,.1]) add(head, box(.022,.09,.03), 0x141320, x,.22,.385,0);
+    const glow = new THREE.MeshBasicMaterial({color:0x39ff88});
+    for (const x of [-.15,.15]) add(head, ball(.035), glow, x,.42,.42,0);
+    for (const [y,w] of [[.52,.42],[.4,.38],[.28,.32]]) add(body, box(w,.055,.04), glow, 0,y,.31,0);
+    add(body, box(.06,.4,.04), glow, 0,.38,.32,0);
+  }
+  if (id==='pinguim'){
+    add(head, dome(.48,.42), 0x23304f, 0,.49,-.02); add(head, cone(.11,.28,10), 0xff8a1e, 0,.32,.53).rotation.x = Math.PI/2;
+    add(body, ball(.27), 0xf7f7f2, 0,.32,.18,0).scale.set(.95,1.2,.55);
+  }
+  if (id==='detetive'){
+    add(head, tube(.56,.56,.05), 0x5c4a36, 0,.82).scale.z = .9; add(head, tube(.28,.37,.32), 0x5c4a36, 0,1); add(head, tube(.372,.378,.08), 0x2b211a, 0,.89,0,0);
+    add(head, new THREE.TorusGeometry(.11,.018,8,24), 0xffc53d, .16,.42,.46,0);
+    for (const x of [-.13,.13]) add(body, box(.12,.34,.04), 0x5c4a36, x,.48,.3,0).rotation.z = x*2.4;
+  }
+  if (id==='mago'){
+    add(head, tube(.6,.6,.04), 0x14514c, 0,.82); add(head, cone(.4,.85,18), 0x1f7a72, 0,1.25);
+    add(head, ball(.07), 0xffd23d, 0,1.7); add(head, cone(.22,.45,14), 0xdfe6f5, 0,.06,.34).rotation.x = Math.PI;
+    for (const [x,y] of [[-.13,.5],[.12,.38],[-.04,.24]]) add(body, ball(.04), 0xffd23d, x,y,.32,0);
+  }
+  if (id==='alien'){
+    add(head, ball(.45), 0x8fe36b, 0,.62,-.06).scale.set(1.15,.85,1);
+    for (const x of [-.25,.25]){ add(head, tube(.018,.018,.4), 0x8fe36b, x,1.1).rotation.z = -x; add(head, ball(.09), 0x9b5cff, x*1.3,1.32); }
+    for (const x of [-.16,.16]){ const e = add(head, ball(.12), 0x15102a, x,.43,.41,0); e.scale.set(1,1.25,.4); e.rotation.z = -x*2; }
+    add(body, ball(.09), 0x9b5cff, 0,.42,.3);
+  }
+  if (id==='lenhador'){
+    add(head, dome(.48,.4), 0x2e6b3a, 0,.55,-.02); add(head, tube(.475,.475,.11), 0x24552e, 0,.7,-.02,0);
+    add(head, ball(.25), 0x8a3f1c, 0,.15,.25).scale.set(1.25,.75,.7);
+    for (const y of [.22,.46]) add(body, tube(.34,.31,.05), 0x2a1a18, 0,y,0,0);
+    for (const x of [-.15,.15]) add(body, box(.05,.56,.04), 0x2a1a18, x,.38,.31,0);
+  }
+  return {list, groups, skin:cfg.skin};
+}
+// guarda o material original de tudo que algum visual pode trocar
+const originals = new Map();
+root.traverse(m=>{ if (m.isMesh && m.material!==ink) originals.set(m,m.material); });
+function dress(skin){
+  for (const [m, usual] of originals){ m.material = usual; m.visible = true; }
+  for (const look of Object.values(looks)) for (const g of look.groups) g.visible = false;
+  let swaps = skin==='craque' ? kit.map(k=>[k[0],k[2]]) : skin==='ninja' ? ninjaKit.map(k=>[k[0],k[2]]) : [];
+  let tone = skinTone;
+  if (SKINS[skin] && SKINS[skin][1]===null){
+    const look = looks[skin] || (looks[skin] = makeLook(skin));
+    swaps = look.list; look.groups.forEach(g=>g.visible = true); if (look.skin) tone = look.skin;
+  }
+  M.skin.color.setHex(tone);
+  for (const [m, mat] of swaps){ if (mat) m.material = mat; else m.visible = false; }
+  number.visible = skin==='craque';
+  ninjaFace.visible = ninjaBack.visible = skin==='ninja';
+}
+// showSkin so desenha; wear desenha e salva
+function showSkin(id){
+  const k = SKINS[id] || SKINS.classic;
+  [M.tunic,M.hair,M.scarf,M.boot].forEach((m,i)=>m.color.setHex(k[i+2]));
+  const shown = SKINS[id] ? id : 'classic';
+  const player = shown==='craque';
+  mohawk.visible = number.visible = player;
+  dress(shown);
+  if (player) for (const m of [...usualHair, ...scarfParts]) m.visible = false;
+}
+function wear(id){
+  save.skin = SKINS[id] ? id : 'classic'; persist(); showSkin(save.skin);
+}
+async function sha(text){
+  const d = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text));
+  return [...new Uint8Array(d)].map(b=>b.toString(16).padStart(2,'0')).join('');
+}
+(async()=>{ try { db = await window.claude?.use?.('db') ?? null; user = await window.claude?.use?.('user') ?? null; if (user) pageOwner = !!(await user.isOwner()); if (pageOwner && account && current==='home') show('home'); } catch { db = null; } })();
+const nick = () => account ? accounts[account].name : 'Jogador';
+// ranking: melhor tempo sem pegar moeda no tema No Coin
+async function submit(t){
+  const name = nick();
+  const key = '@'+name;
+  times[key] = Math.max(Number(times[key])||0, t); store('kai-times', times);
+  if (!db || !user) return false;
+  try {
+    const id = await user.id(); if (!id) return false;
+    const ref = db.doc('ranking/'+id), snap = await ref.get();
+    // um aparelho pode ter varias contas: cada nome guarda o proprio tempo
+    const all = best([...(snap.exists ? rowsOf(snap.data()) : []), {nome:name, tempo:t}]).slice(0,20);
+    await ref.set({nome:all[0].nome, tempo:all[0].tempo, players:all});
+    return true;
+  } catch { return false; }
+}
+const rowsOf = d => Array.isArray(d.players) ? d.players : [{nome:d.nome, tempo:d.tempo}];
+function best(rows){
+  const map = new Map();
+  for (const r of rows){
+    const nome = String(r?.nome||'').slice(0,16), tempo = Number(r?.tempo)||0;
+    if (nome && tempo > (map.get(nome)||0)) map.set(nome,tempo);
+  }
+  return [...map].map(([nome,tempo])=>({nome,tempo})).sort((a,b)=>b.tempo-a.tempo);
+}
+async function ranking(){
+  const local = Object.entries(times).map(([key,tempo])=>({nome:key.slice(1),tempo}));
+  if (db){
+    try {
+      const snap = await db.collection('ranking').orderBy('tempo','desc').limit(50).get();
+      return {online:true, rows:best([...snap.docs.flatMap(d=>rowsOf(d.data())), ...local]).slice(0,10)};
+    } catch {}
+  }
+  return {online:false, rows:best(local).slice(0,10)};
+}
+async function readCode(id){
+  if (db){ const snap = await db.doc('codes/'+id).get(); if (snap.exists) return snap.data(); }
+  return codes[id] || null;
+}
+
+async function claim(id, limit){
+  if (!(limit>0)) return '';
+  const full = 'Esse código já atingiu o limite de pessoas.';
+  if (!db){
+    const uses = load('kai-uses', {});
+    if ((uses[id]||0) >= limit) return full;
+    uses[id] = (uses[id]||0)+1; store('kai-uses', uses); return '';
+  }
+  const uid = await user?.id(); if (!uid) return 'Entre no claude.ai para resgatar esse código.';
+  const snap = await db.collection('uses').limit(1000).get();
+  const mine = await db.doc('uses/'+uid).get(), list = mine.exists ? [...(mine.data().codes||[])] : [];
+  if (list.includes(id)) return 'Você já usou esse código.';
+  if (snap.docs.filter(d=>(d.data().codes||[]).includes(id)).length >= limit) return full;
+  try { await db.doc('uses/'+uid).set({codes:[...list,id]}); }
+  catch { return 'Você precisa de permissão para interagir com o jogo.'; }
+  return '';
+}
+function h(tag, text='', props={}){ const e = document.createElement(tag); e.textContent = text; Object.assign(e,props); return e; }
+const btn = (text,fn,cls='') => h('button',text,{onclick:fn,className:cls});
+function show(screen, note=''){
+  if ((screen==='owner' || screen==='make') && pageOwner!==true && !isBoss()) screen = 'home';
+  current = screen;
+  if (looking && screen!=='skin'){ looking = null; showSkin(save.skin); }
+  menu.hidden = false; menu.className = screen==='home'||screen==='over' ? '' : 'full'; menu.replaceChildren();
+  const box = h('div','',{className:'box'}), msg = h('p',note,{role:'status'});
+  const add = (...n) => box.append(...n);
+  if (!account){
+    if (mode!=='idle') setMode('idle');
+    yaw = .4; pitch = .12; dist = 8;
+    menu.className = '';
+    const creating = !signingIn;
+    const name = h('input','',{placeholder:'Nome da conta', maxLength:16, autocomplete:'username'});
+    const pass = h('input','',{type:'password', placeholder:'Senha da conta', maxLength:40, autocomplete:creating?'new-password':'current-password'});
+    name.setAttribute('aria-label','Nome da conta'); pass.setAttribute('aria-label','Senha da conta');
+    let busy = false;
+    const go = async()=>{
+      if (busy) return; busy = true;
+      try { const err = await (creating ? createAccount : login)(name.value, pass.value); if (err) msg.textContent = err; else { signingIn = false; show('home'); } }
+      catch { msg.textContent = 'Não deu certo. Tente de novo.'; }
+      finally { busy = false; }
+    };
+    pass.onkeydown = e => { if (e.key==='Enter') go(); };
+    const last = load('kai-session', null);
+    if (last && Object.hasOwn(accounts,last)) add(btn('▶ Continuar como '+accounts[last].name, ()=>{ enterAccount(last); show('home'); }));
+    add(h('h3', creating ? 'Criar conta' : 'Entrar'), name, pass, btn(creating ? 'Criar conta' : 'Entrar', go, 'play'),
+      btn(creating ? 'Já tenho conta' : 'Criar uma conta nova', ()=>{ signingIn = creating; show('home'); }), msg,
+      h('p','A conta fica só neste aparelho. Não use senha de outro lugar.'));
+    menu.append(h('h2','CORRIDA DO KAI'), box);
+    return;
+  }
+  if (screen==='home'){
+    if (mode!=='idle') setMode('idle');
+    yaw = .4; pitch = .12; dist = 8;
+    const title = h('h2','CORRIDA DO KAI');
+    add(btn('▶ JOGAR',play,'play'), btn('🏆 Ranking No Coin',()=>show('rank')), btn('🚫 Tema No Coin: '+(save.nocoin ? 'ligado' : 'desligado'), ()=>{ save.nocoin = !save.nocoin; persist(); theme(); show('home'); }),
+      btn('🗺 Mapas',()=>show('maps')), btn('👕 Skins',()=>show('skins')), btn('🎁 Códigos',()=>show('codes')),
+      ...(pageOwner===true || isBoss() ? [btn('👑 Painel do dono',()=>show('owner'))] : []),
+      btn('Sair da conta',()=>{ logout(); show('home'); }));
+    const leader = h('p','');
+    ranking().then(({rows}) => { if (rows.length) leader.textContent = '👑 '+rows[0].nome+' ficou '+clockText(rows[0].tempo)+' sem pegar moeda'; });
+    menu.append(title, h('p','👤 '+nick()+'  •  🪙 '+wallet()+' moedas'), leader, box);
+    return;
+  }
+  if (screen==='over'){
+    add(btn('▶ Jogar de novo',play,'play'), btn('☰ Menu',()=>show('home')));
+    if (save.nocoin){
+      msg.textContent = 'Salvando no ranking...';
+      submit(Math.round(time*100)/100).then(ok => msg.textContent = ok ? 'Tempo enviado ao ranking.' : 'Tempo salvo só neste aparelho.');
+      add(msg, btn('🏆 Ver ranking',()=>show('rank')));
+    }
+    menu.append(h('h2', byCoin ? 'PEGOU MOEDA!' : 'BATEU!'), h('p','⏱ '+clockText(time)), h('p',Math.floor(meters)+' metros'+(save.nocoin ? ' • recorde No Coin: '+save.best+' m' : ' e '+run+' moedas')), box);
+    return;
+  }
+  if (screen==='rank'){
+    menu.append(h('h3','🏆 Ranking No Coin'), h('p','Mais tempo sem pegar moeda'));
+    msg.textContent = 'Carregando...';
+    ranking().then(({online,rows}) => {
+      msg.textContent = rows.length ? (online ? '' : 'Ranking só deste aparelho.') : 'Ninguém ainda. Jogue com o tema No Coin ligado.';
+      rows.forEach((r,i) => msg.before(h('p', (i+1)+'º  👤 '+r.nome+'  —  '+clockText(r.tempo)+' sem moeda')));
+    });
+  }
+  if (screen==='pause'){
+    menu.append(h('h3','⏸ Pausado'), h('p','⏱ '+clockText(time)+'  •  '+Math.floor(meters)+' m'));
+    add(btn('▶ Continuar',resume,'play'), btn('↻ Reiniciar',()=>{ endRun(); play(); }), btn('✕ Sair',()=>{ endRun(); show('home'); }));
+    menu.append(box);
+    return;
+  }
+  if (screen==='maps'){
+    if (mode!=='idle') setMode('idle');
+    menu.append(h('h3','🗺 Mapas'), h('p','Todos liberados. Toque para ver.'));
+    for (const [id,[label]] of Object.entries(MAPS)) add(btn(label+(save.map===id || (!save.map && id==='estacao') ? ' ✓' : ''), ()=>{ chosenMap = id; show('peek'); }));
+  }
+  if (screen==='peek'){
+    setMode('run'); preview = true; setMap(chosenMap); sky();
+    track.visible = true; floor.visible = ring.visible = sword.visible = false;
+    document.getElementById('panel').hidden = true;
+    menu.className = 'peek';
+    add(btn('▶ Jogar neste mapa',()=>{ save.map = chosenMap; persist(); play(); },'play'),
+      btn('Usar este mapa',()=>{ save.map = chosenMap; persist(); show('maps'); }), btn('← Voltar aos mapas',()=>show('maps')));
+    menu.append(h('h3',MAPS[chosenMap][0]), box);
+    return;
+  }
+  if (screen==='skins'){
+    if (mode!=='idle') setMode('idle');
+    menu.append(h('h3','Skins'), h('p','🪙 '+wallet()+' moedas  •  toque para ver'));
+    for (const [id,[name,price]] of Object.entries(SKINS)){
+      const has = save.owned.includes(id), on = save.skin===id;
+      const tail = on ? 'em uso' : has ? 'sua' : price===null ? '🔒 só com código' : '🪙 '+price;
+      add(btn(name+' — '+tail, ()=>{ chosenSkin = id; show('skin'); }));
+    }
+  }
+  if (screen==='skin'){
+    const id = chosenSkin, [name,price] = SKINS[id];
+    const has = save.owned.includes(id), on = save.skin===id, locked = price===null && !has && !isBoss();
+    if (mode!=='idle') setMode('idle');
+    looking = id; showSkin(id); yaw = 0; pitch = .12;
+    menu.className = 'peek';
+    const b = btn(on ? '✓ Em uso' : has || (price===null && isBoss()) ? 'Usar esta skin' : price===null ? '🔒 Só com código' : 'Comprar por 🪙 '+price, ()=>{
+      if (!has){
+        if (!isBoss()){
+          if (price===null) return;
+          if (save.coins<price) return show('skin','Faltam '+(price-save.coins)+' moedas.');
+          save.coins -= price;
+        }
+        save.owned.push(id);
+      }
+      wear(id); show('skin',name+' equipada.');
+    }, 'play');
+    b.disabled = on || locked;
+    add(b, btn('← Voltar às skins',()=>show('skins')), msg);
+    menu.append(h('h3',name), box);
+    return;
+  }
+  if (screen==='codes'){
+    menu.append(h('h3','Códigos'));
+    const input = h('input','',{placeholder:'Digite o código', maxLength:30, autocomplete:'off'});
+    const go = btn('Resgatar', async()=>{
+      const code = input.value.trim().toUpperCase(); if (!code) return;
+      go.disabled = true;
+      try {
+        const id = await sha(code);
+        if (save.used.includes(id)) { msg.textContent = 'Você já usou esse código.'; return; }
+        const r = await readCode(id);
+        if (!r) { msg.textContent = 'Código não existe.'; return; }
+        const no = await claim(id, Math.floor(Number(r.limit)||0));
+        if (no){ msg.textContent = no; return; }
+        const got = [], n = Math.max(0, Math.floor(Number(r.coins)||0));
+        if (n){ save.coins += n; got.push(n+' moedas'); }
+        if (SKINS[r.skin]){ if (!save.owned.includes(r.skin)) save.owned.push(r.skin); got.push('skin '+SKINS[r.skin][0]); }
+        save.used.push(id); persist(); msg.textContent = 'Você ganhou: '+(got.join(' + ')||'nada')+'.';
+      } catch { msg.textContent = 'Não deu para consultar. Tente de novo.'; }
+      finally { go.disabled = false; }
+    });
+    add(input, go);
+    if (isBoss()) add(btn('👑 Criar código de skin',()=>show('owner')));
+  }
+  if (screen==='owner' && !owner && !isBoss()){
+    menu.append(h('h3','Painel do dono'));
+    const input = h('input','',{type:'password', placeholder:'Senha'});
+    const enter = async()=>{ if (await sha(input.value)===PASS){ owner = true; show('owner'); } else msg.textContent = 'Senha errada.'; };
+    input.onkeydown = e => { if (e.key==='Enter') enter(); };
+    add(input, btn('Entrar',enter));
+  } else if (screen==='owner'){
+    menu.append(h('h3','Criar código'), h('p', 'Toque na skin que o código vai dar.'));
+    for (const [id,[label]] of Object.entries(SKINS)) add(btn('👕 '+label, ()=>{ chosen = id; show('make'); }));
+    if (!db) msg.textContent = 'Sem banco online: o código só vale neste aparelho.';
+  }
+  if (screen==='make' && (owner || isBoss())){
+    menu.append(h('h3','👕 '+SKINS[chosen][0]));
+    const field = (label, props) => { const l = h('p',label), i = h('input','',props); i.setAttribute('aria-label',label); add(l,i); return i; };
+    const name = field('Código', {placeholder:'Ex: NATAL', maxLength:30});
+    const amount = field('Quantas moedas vai receber', {type:'number', min:0, max:100000, placeholder:'0'});
+    const people = field('Quantas pessoas podem resgatar', {type:'number', min:1, max:1000, placeholder:'Ex: 10'});
+    const write = async remove => {
+      const code = name.value.trim().toUpperCase();
+      const n = Math.max(0, Math.floor(Number(amount.value)||0)), limit = Math.floor(Number(people.value)||0);
+      if (!code) return void (msg.textContent = 'Escreva o código.');
+      if (!remove && !(limit>0)) return void (msg.textContent = 'Coloque quantas pessoas podem resgatar.');
+      try {
+        const id = await sha(code), data = {coins:n, skin:chosen, limit};
+        if (db) await (remove ? db.doc('codes/'+id).delete() : db.doc('codes/'+id).set(data));
+        else { if (remove) delete codes[id]; else codes[id] = data; store('kai-codes', codes); }
+        msg.textContent = remove ? 'Código '+code+' apagado.' : 'Código '+code+' salvo: '+SKINS[chosen][0]+', '+n+' moedas, '+limit+' pessoas.';
+      } catch { msg.textContent = 'Não salvou. Só o dono da página pode criar códigos.'; }
+    };
+    add(btn('Criar código',()=>write(false)), btn('Apagar código',()=>write(true)), btn('Outra skin',()=>show('owner')));
+  }
+  add(msg, btn('← Voltar',()=>show('home')));
+  menu.append(box);
+}
+function theme(){
+  document.documentElement.classList.toggle('nocoin', !!save.nocoin);
+  floor.material.color.setHex(save.nocoin ? 0x7d2442 : 0x453d8c);
+}
+function pause(){ if (mode!=='surf' || paused || over || crash>0) return; paused = true; show('pause'); }
+function resume(){ paused = false; menu.hidden = true; document.activeElement?.blur(); }
+// sair ou reiniciar tambem vale para o ranking No Coin
+function endRun(){ persist(); if (save.nocoin && time>0) submit(Math.round(time*100)/100); }
+document.getElementById('pause').onclick = pause;
+addEventListener('keydown', e => { if (e.key==='Escape' || e.key==='p' || e.key==='P'){ if (paused) resume(); else pause(); } });
+addEventListener('visibilitychange', () => { if (document.hidden) pause(); });
+function play(){ menu.hidden = true; document.activeElement?.blur(); setMode('surf'); }
+document.getElementById('toMenu').onclick = () => { endRun(); show('home'); };
+
+wear('classic'); theme();
+setMode('idle');
+show('home');
+frame();
+</script>
+</html>
